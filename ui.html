@@ -225,9 +225,29 @@
     min-width: 0;
   }
   #modalTitle .token-name { word-break: break-all; }
+
+  .tabs { display: flex; gap: 2px; background: #f5f5f5; border-radius: 9px; padding: 2px; position: sticky; top: 0; z-index: 1; }
+  .tabs button { width: auto; flex: 1 0 auto; height: 28px; padding: 0 4px; font-size: 11px; border-radius: 7px; background: transparent; color: #555; }
+  .tabs button[aria-selected="true"] { background: white; color: #171717; box-shadow: 0 1px 3px #0002; }
+  section[role="tabpanel"] { display: flex; flex-direction: column; gap: 16px; }
+  section[hidden] { display: none; }
+  #componentPanel { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+  #nameStatus { color: #555; }
+  .component-card { border: 1px solid #e5e5e5; border-radius: 11px; padding: 12px; margin-bottom: 10px; }
+  .component-card h2 { font-size: 14px; }
+  .name-group { border-top: 1px solid #eee; margin-top: 10px; padding-top: 10px; }
+  .name-group form { display: flex; align-items: end; gap: 6px; margin-top: 6px; }
+  .name-group label { flex: 1; min-width: 0; font-size: 11px; color: #555; }
+  .name-group input { display: block; width: 100%; margin-top: 3px; padding: 7px; border: 1px solid #ccc; border-radius: 6px; font: inherit; font-size: 13px; }
+  .name-group button { width: auto; padding: 0 10px; height: 32px; font-size: 12px; border-radius: 6px; }
 </style>
 </head>
 <body>
+  <nav class="tabs" role="tablist" aria-label="Инструменты" lang="ru">
+    <button role="tab" id="platformTab" aria-controls="platformPanel" aria-selected="true">Смена платформы</button>
+    <button role="tab" id="componentTab" aria-controls="componentPanel" aria-selected="false" tabindex="-1">Проверка компонента</button>
+  </nav>
+  <section id="platformPanel" role="tabpanel" aria-labelledby="platformTab">
   <div class="title">Select a section or frame</div>
 
   <div class="row">
@@ -270,6 +290,11 @@
     </div>
   </div>
 
+  </section>
+  <section id="componentPanel" role="tabpanel" aria-labelledby="componentTab" lang="ru" hidden>
+    <p id="nameStatus" role="status"></p>
+    <div id="nameResults"></div>
+  </section>
 <script>
   const PREFIX_ANDROID = 'A_MZ';
   const PREFIX_IOS = 'I_MZ';
@@ -305,6 +330,74 @@
 
   function post(msg) {
     parent.postMessage({ pluginMessage: msg }, '*');
+  }
+
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+  const nameStatus = document.getElementById('nameStatus');
+  const nameResults = document.getElementById('nameResults');
+  for (const tab of tabs) {
+    tab.onclick = () => {
+      for (const item of tabs) {
+        const active = item === tab;
+        item.setAttribute('aria-selected', String(active));
+        item.tabIndex = active ? 0 : -1;
+        document.getElementById(item.getAttribute('aria-controls')).hidden = !active;
+      }
+      window.scrollTo(0, 0);
+      post({ type: 'tab', component: tab.id === 'componentTab' });
+    };
+    tab.onkeydown = event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[1] : tabs.find(t => t !== tab);
+      next.focus();
+      next.click();
+    };
+  }
+
+  function renderNameResults(msg) {
+    const drafts = new Map(Array.from(nameResults.querySelectorAll('input'), input => [input.dataset.id, input.value]));
+    nameResults.replaceChildren();
+    nameStatus.textContent = !msg.count ? 'Выделите компонент или набор вариантов в Figma.'
+      : !msg.components.length ? 'Совпадений нет. Проверено компонентов: ' + msg.count
+      : 'Совпадающие имена можно изменить отдельно в каждом компоненте.';
+    const types = { VARIANT: 'Ось вариантов', BOOLEAN: 'Логическое свойство', TEXT: 'Текстовое свойство',
+      INSTANCE_SWAP: 'Замена экземпляра', SLOT: 'Слот' };
+    for (const component of msg.components) {
+      const card = document.createElement('article');
+      card.className = 'component-card';
+      const title = document.createElement('h2');
+      title.textContent = component.name;
+      card.append(title);
+      for (const group of component.matches) {
+        const section = document.createElement('div');
+        section.className = 'name-group';
+        const heading = document.createElement('strong');
+        heading.textContent = group[0].name;
+        section.append(heading);
+        for (const field of group) {
+          const form = document.createElement('form');
+          const label = document.createElement('label');
+          label.textContent = (types[field.type] || field.type) + (group.filter(f => f.type === field.type).length > 1 ? ' · ' + field.key : '');
+          const input = document.createElement('input');
+          input.dataset.id = JSON.stringify([component.id, field.key]);
+          input.value = drafts.has(input.dataset.id) ? drafts.get(input.dataset.id) : field.name;
+          const save = document.createElement('button');
+          save.textContent = 'Сохранить';
+          input.oninput = () => { save.disabled = !input.value.trim() || input.value.trim() === field.name; };
+          input.oninput();
+          form.onsubmit = event => {
+            event.preventDefault();
+            post({ type: 'renameProperty', ownerId: component.id, key: field.key, name: input.value });
+          };
+          label.append(input);
+          form.append(label, save);
+          section.append(form);
+        }
+        card.append(section);
+      }
+      nameResults.append(card);
+    }
   }
 
   btn.onclick = () => {
@@ -498,6 +591,8 @@
   onmessage = (event) => {
     const msg = event.data.pluginMessage;
     if (!msg) return;
+    if (msg.type === 'componentNames') { renderNameResults(msg); return; }
+    if (msg.type === 'componentNameError') { nameStatus.textContent = msg.message; return; }
 
     if (msg.type === 'done' || msg.type === 'error') {
       btn.disabled = false;

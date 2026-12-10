@@ -3,9 +3,32 @@ const PROP_NAME = 'Platform';
 // Префиксы платформенных токенов в библиотеках Variables.
 const PLATFORM_VAR_PREFIXES = { android: 'A_MZ', ios: 'I_MZ' };
 
-figma.showUI(__html__, { width: 290, height: 201, title: 'Platform Linter' });
+let componentTab = false;
+let platformHeight = 201;
+const tabsHeight = 48;
+
+function resizePlatform(height) {
+  platformHeight = height;
+  if (!componentTab) figma.ui.resize(290, height + tabsHeight);
+}
+
+figma.showUI(__html__, { width: 290, height: platformHeight + tabsHeight, title: 'Platform Linter' });
 
 figma.ui.onmessage = async (msg) => {
+  if (msg.type === 'tab') {
+    componentTab = msg.component === true;
+    if (componentTab) {
+      figma.ui.resize(360, 440);
+      reportComponentNames();
+    } else {
+      resizePlatform(platformHeight);
+    }
+    return;
+  }
+  if (msg.type === 'renameProperty' && componentTab) {
+    reportComponentNames(msg);
+    return;
+  }
   if (msg.type === 'lint') { await handleLint(msg); return; }
   if (msg.type === 'listIosTokens') { await handleListIosTokens(msg); return; }
   if (msg.type === 'previewColors') { await handlePreviewColors(msg); return; }
@@ -20,7 +43,7 @@ figma.ui.onmessage = async (msg) => {
     await figma.currentPage.loadAsync();
 
     if (figma.currentPage.selection.length === 0) {
-      figma.ui.resize(290, 290);
+      resizePlatform(290);
       figma.ui.postMessage({ type: 'done', report, empty: true });
       return;
     }
@@ -28,7 +51,7 @@ figma.ui.onmessage = async (msg) => {
     const errorNames = [];
     const roots = collectTargetInstances(PROP_NAME, fromValue, errorNames);
     if (errorNames.length > 0) {
-      figma.ui.resize(290, 320);
+      resizePlatform(320);
       figma.ui.postMessage({
         type: 'error',
         names: errorNames.slice(0, 8),
@@ -38,7 +61,7 @@ figma.ui.onmessage = async (msg) => {
     }
 
     if (roots.length === 0) {
-      figma.ui.resize(290, 290);
+      resizePlatform(290);
       figma.ui.postMessage({ type: 'done', report, empty: true });
       return;
     }
@@ -61,7 +84,7 @@ figma.ui.onmessage = async (msg) => {
     // ignore
   }
 
-  figma.ui.resize(290, 290);
+  resizePlatform(290);
   figma.ui.postMessage({ type: 'done', report });
 };
 
@@ -789,7 +812,7 @@ async function handleLint(msg) {
       .map((t) => ({ name: t.name, color: t.color, count: t.usages.length, usages: t.usages }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
-    figma.ui.resize(290, LINT_WINDOW_HEIGHT);
+    resizePlatform(LINT_WINDOW_HEIGHT);
     figma.ui.postMessage({ type: 'lintDone', tokens });
   } catch (e) {
     figma.ui.postMessage({ type: 'lintDone', tokens: [], error: e.message });
@@ -902,3 +925,63 @@ async function handleRemap(msg) {
 
   figma.ui.postMessage({ type: 'remapDone', iosName, report });
 }
+
+// Properties of a variant are defined on its component set.
+function selectedPropertyOwners() {
+  const owners = new Map();
+  for (const node of figma.currentPage.selection) {
+    if (node.type !== 'COMPONENT' && node.type !== 'COMPONENT_SET') continue;
+    const owner = node.type === 'COMPONENT' && node.parent.type === 'COMPONENT_SET'
+      ? node.parent : node;
+    owners.set(owner.id, owner);
+  }
+  return owners;
+}
+
+function propertyNames(owner) {
+  return Object.entries(owner.componentPropertyDefinitions).map(([key, definition]) => ({
+    key,
+    name: definition.type === 'VARIANT' ? key : key.replace(/#\d+:\d+$/, ''),
+    type: definition.type,
+  }));
+}
+
+function renameConflictingProperty(owners, request) {
+  const owner = owners.get(request.ownerId);
+  if (!owner) throw new Error('Выделение изменилось. Выберите компонент снова.');
+  const fields = propertyNames(owner);
+  const field = fields.find(item => item.key === request.key);
+  if (!field || !fields.some(item => item.key !== field.key && item.name === field.name)) {
+    throw new Error('Совпадение уже устранено.');
+  }
+  const name = request.name.trim();
+  if (!name) throw new Error('Введите название.');
+  if (fields.some(item => item.name === name)) {
+    throw new Error('Такое название уже есть в этом компоненте.');
+  }
+  owner.editComponentProperty(field.key, { name });
+}
+
+function reportComponentNames(request) {
+  try {
+    const owners = selectedPropertyOwners();
+    if (request) renameConflictingProperty(owners, request);
+    const components = [];
+    for (const owner of owners.values()) {
+      const groups = new Map();
+      for (const field of propertyNames(owner)) {
+        if (!groups.has(field.name)) groups.set(field.name, []);
+        groups.get(field.name).push(field);
+      }
+      const matches = Array.from(groups.values()).filter(group => group.length > 1);
+      if (matches.length) components.push({ id: owner.id, name: owner.name, matches });
+    }
+    figma.ui.postMessage({ type: 'componentNames', count: owners.size, components });
+  } catch (error) {
+    figma.ui.postMessage({ type: 'componentNameError', message: String(error.message || error) });
+  }
+}
+
+figma.on('selectionchange', () => {
+  if (componentTab) reportComponentNames();
+});
