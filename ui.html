@@ -376,6 +376,11 @@
         heading.textContent = group[0].name;
         section.append(heading);
         for (const field of group) {
+          if (field.variants) {
+            const context = document.createElement('p');
+            context.textContent = 'Имя свойства совпадает со значением варианта: ' + field.variants.join(' · ');
+            section.append(context);
+          }
           const form = document.createElement('form');
           const label = document.createElement('label');
           label.textContent = (types[field.type] || field.type) + (group.filter(f => f.type === field.type).length > 1 ? ' · ' + field.key : '');

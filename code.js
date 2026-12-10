@@ -933,7 +933,15 @@ function selectedPropertyOwners() {
     if (node.type !== 'COMPONENT' && node.type !== 'COMPONENT_SET') continue;
     const owner = node.type === 'COMPONENT' && node.parent.type === 'COMPONENT_SET'
       ? node.parent : node;
-    owners.set(owner.id, owner);
+    if (!owners.has(owner.id)) owners.set(owner.id, { owner, variants: new Set() });
+    const variants = owners.get(owner.id).variants;
+    if (node.type === 'COMPONENT_SET') {
+      for (const child of node.children) {
+        if (child.type === 'COMPONENT') variants.add(child);
+      }
+    } else if (node !== owner) {
+      variants.add(node);
+    }
   }
   return owners;
 }
@@ -946,12 +954,48 @@ function propertyNames(owner) {
   }));
 }
 
+function nameMatches(fields, variants) {
+  const groups = new Map();
+  for (const field of fields) {
+    if (!groups.has(field.name)) groups.set(field.name, []);
+    groups.get(field.name).push(field);
+  }
+  for (const variant of variants) {
+    const candidates = new Map();
+    for (const value of Object.values(variant.variantProperties || {})) {
+      for (const field of groups.get(value) || []) {
+        if (field.type !== 'VARIANT') candidates.set(field.key, field);
+      }
+    }
+    if (!candidates.size) continue;
+
+    // Definitions belong to the set. Layer references identify the properties
+    // actually used by this variant, including swaps on nested instances.
+    const pending = [variant];
+    while (pending.length && candidates.size) {
+      const layer = pending.pop();
+      for (const key of Object.values(layer.componentPropertyReferences || {})) {
+        const field = candidates.get(key);
+        if (!field) continue;
+        if (!field.variants) field.variants = [];
+        field.variants.push(variant.name);
+        candidates.delete(key);
+      }
+      if (layer.type !== 'INSTANCE' && 'children' in layer) {
+        for (const child of layer.children) pending.push(child);
+      }
+    }
+  }
+  return Array.from(groups.values()).filter(group => group.length > 1 || group[0].variants);
+}
+
 function renameConflictingProperty(owners, request) {
-  const owner = owners.get(request.ownerId);
-  if (!owner) throw new Error('Выделение изменилось. Выберите компонент снова.');
+  const selection = owners.get(request.ownerId);
+  if (!selection) throw new Error('Выделение изменилось. Выберите компонент снова.');
+  const { owner, variants } = selection;
   const fields = propertyNames(owner);
-  const field = fields.find(item => item.key === request.key);
-  if (!field || !fields.some(item => item.key !== field.key && item.name === field.name)) {
+  const matches = nameMatches(fields, variants);
+  if (!matches.some(group => group.some(field => field.key === request.key))) {
     throw new Error('Совпадение уже устранено.');
   }
   const name = request.name.trim();
@@ -959,7 +1003,7 @@ function renameConflictingProperty(owners, request) {
   if (fields.some(item => item.name === name)) {
     throw new Error('Такое название уже есть в этом компоненте.');
   }
-  owner.editComponentProperty(field.key, { name });
+  owner.editComponentProperty(request.key, { name });
 }
 
 function reportComponentNames(request) {
@@ -967,13 +1011,8 @@ function reportComponentNames(request) {
     const owners = selectedPropertyOwners();
     if (request) renameConflictingProperty(owners, request);
     const components = [];
-    for (const owner of owners.values()) {
-      const groups = new Map();
-      for (const field of propertyNames(owner)) {
-        if (!groups.has(field.name)) groups.set(field.name, []);
-        groups.get(field.name).push(field);
-      }
-      const matches = Array.from(groups.values()).filter(group => group.length > 1);
+    for (const { owner, variants } of owners.values()) {
+      const matches = nameMatches(propertyNames(owner), variants);
       if (matches.length) components.push({ id: owner.id, name: owner.name, matches });
     }
     figma.ui.postMessage({ type: 'componentNames', count: owners.size, components });
