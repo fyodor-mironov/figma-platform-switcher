@@ -421,7 +421,8 @@
   lintBtn.onclick = sendLint;
 
   function requestIosTokens() {
-    if (iosRequested) return;
+    if (iosRequested || iosTokensCache) return;
+    iosTokensError = null;
     iosRequested = true;
     post({ type: 'listIosTokens', prefix: PREFIX_IOS });
   }
@@ -522,8 +523,12 @@
     iosList.innerHTML = '';
 
     if (iosTokensError) {
-      iosList.innerHTML = '<div class="ios-status">Failed to load iOS tokens: ' +
-        escapeHtml(iosTokensError) + '</div>';
+      const status = document.createElement('div');
+      status.className = 'ios-status';
+      status.textContent = /teamlibrary.*permission not specified/i.test(iosTokensError)
+        ? 'Для доступа к библиотеке импортируйте manifest.json из ветки platform-linter через Plugins → Development → Import plugin from manifest… и заново запустите Platform Linter.'
+        : 'Failed to load iOS tokens: ' + iosTokensError;
+      iosList.append(status);
       return;
     }
     if (!iosTokensCache) {
@@ -653,6 +658,7 @@
     }
 
     if (msg.type === 'iosTokens') {
+      iosRequested = false;
       iosTokensError = msg.error || null;
       iosTokensCache = msg.error ? null : (msg.tokens || []);
       if (overlay.classList.contains('open')) renderIosList(iosSearch.value);
