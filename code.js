@@ -4,25 +4,12 @@ const PROP_NAME = 'Platform';
 const PLATFORM_VAR_PREFIXES = { android: 'A_MZ', ios: 'I_MZ' };
 
 let componentTab = false;
-let platformHeight = 201;
-const tabsHeight = 48;
-
-function resizePlatform(height) {
-  platformHeight = height;
-  if (!componentTab) figma.ui.resize(290, height + tabsHeight);
-}
-
-figma.showUI(__html__, { width: 290, height: platformHeight + tabsHeight, title: 'Platform Linter' });
+figma.showUI(__html__, { width: 360, height: 440, title: 'Platform Linter' });
 
 figma.ui.onmessage = async (msg) => {
   if (msg.type === 'tab') {
     componentTab = msg.component === true;
-    if (componentTab) {
-      figma.ui.resize(360, 440);
-      reportComponentNames();
-    } else {
-      resizePlatform(platformHeight);
-    }
+    if (componentTab) reportComponentNames();
     return;
   }
   if (msg.type === 'renameProperty' && componentTab) {
@@ -43,7 +30,6 @@ figma.ui.onmessage = async (msg) => {
     await figma.currentPage.loadAsync();
 
     if (figma.currentPage.selection.length === 0) {
-      resizePlatform(290);
       figma.ui.postMessage({ type: 'done', report, empty: true });
       return;
     }
@@ -51,7 +37,6 @@ figma.ui.onmessage = async (msg) => {
     const errorNames = [];
     const roots = collectTargetInstances(PROP_NAME, fromValue, errorNames);
     if (errorNames.length > 0) {
-      resizePlatform(320);
       figma.ui.postMessage({
         type: 'error',
         names: errorNames.slice(0, 8),
@@ -61,7 +46,6 @@ figma.ui.onmessage = async (msg) => {
     }
 
     if (roots.length === 0) {
-      resizePlatform(290);
       figma.ui.postMessage({ type: 'done', report, empty: true });
       return;
     }
@@ -84,7 +68,6 @@ figma.ui.onmessage = async (msg) => {
     // ignore
   }
 
-  resizePlatform(290);
   figma.ui.postMessage({ type: 'done', report });
 };
 
@@ -692,7 +675,6 @@ async function switchInstance(inst, propName, fromValue, toValue, report) {
 
 // ---------- Линтер токенов ----------
 
-const LINT_WINDOW_HEIGHT = 520;
 
 // Возвращает CSS-представление цвета переменной (первый режим коллекции)
 // или null, если переменная не цветовая / значение — алиас.
@@ -812,7 +794,6 @@ async function handleLint(msg) {
       .map((t) => ({ name: t.name, color: t.color, count: t.usages.length, usages: t.usages }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
-    resizePlatform(LINT_WINDOW_HEIGHT);
     figma.ui.postMessage({ type: 'lintDone', tokens });
   } catch (e) {
     figma.ui.postMessage({ type: 'lintDone', tokens: [], error: e.message });

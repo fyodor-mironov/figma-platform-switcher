@@ -49,7 +49,7 @@
     font-weight: 400;
     cursor: pointer;
   }
-  button:hover:not(:disabled) { background: #333333; }
+  button:where(:not([role="tab"])):hover:not(:disabled) { background: #333333; }
   button:disabled { background: #A2A2A2; cursor: default; }
   button.secondary {
     background: #ffffff;
@@ -229,6 +229,7 @@
   .tabs { display: flex; gap: 2px; background: #f5f5f5; border-radius: 9px; padding: 2px; position: sticky; top: 0; z-index: 1; }
   .tabs button { width: auto; flex: 1 0 auto; height: 28px; padding: 0 4px; font-size: 11px; border-radius: 7px; background: transparent; color: #555; }
   .tabs button[aria-selected="true"] { background: white; color: #171717; box-shadow: 0 1px 3px #0002; }
+  .tabs button:hover { color: #686868; }
   section[role="tabpanel"] { display: flex; flex-direction: column; gap: 16px; }
   section[hidden] { display: none; }
   #componentPanel { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
